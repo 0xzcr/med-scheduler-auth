@@ -153,6 +153,7 @@ const Healix = () => {
       
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+        videoRef.current.play().catch(console.error);
       }
     } catch (error) {
       setRecognitionStatus('Camera access denied');
