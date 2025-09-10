@@ -18,7 +18,7 @@ interface FacialRecognitionResponse {
   message: string;
 }
 
-const Index = () => {
+const Healix = () => {
   // Medicine scheduling state
   const [selectedChamber, setSelectedChamber] = useState<number>(0);
   const [dosesPerDay, setDosesPerDay] = useState<number>(1);
@@ -445,4 +445,4 @@ const Index = () => {
   );
 };
 
-export default Index;
+export default Healix;
