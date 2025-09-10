@@ -146,14 +146,21 @@ const Healix = () => {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { width: 640, height: 480 } 
+        video: { 
+          width: { ideal: 640 }, 
+          height: { ideal: 480 },
+          facingMode: 'user'
+        } 
       });
       setWebcamStream(stream);
       setRecognitionStatus('Camera ready - click capture');
       
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play().catch(console.error);
+        // Wait for metadata to load before playing
+        videoRef.current.onloadedmetadata = () => {
+          videoRef.current?.play().catch(console.error);
+        };
       }
     } catch (error) {
       setRecognitionStatus('Camera access denied');
@@ -400,13 +407,14 @@ const Healix = () => {
                 ) : (
                   <div className="space-y-3">
                     {/* Video Feed */}
-                    <div className="relative bg-black rounded-lg overflow-hidden">
+                    <div className="relative bg-muted rounded-lg overflow-hidden">
                       <video
                         ref={videoRef}
                         autoPlay
                         playsInline
                         muted
-                        className="w-full h-48 object-cover"
+                        controls={false}
+                        className="w-full h-48 object-cover bg-muted"
                       />
                       {capturedImage && (
                         <div className="absolute inset-0 bg-black/80 flex items-center justify-center">
