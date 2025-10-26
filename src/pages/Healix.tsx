@@ -152,17 +152,16 @@ const Healix = () => {
           facingMode: 'user'
         } 
       });
-      setWebcamStream(stream);
-      setRecognitionStatus('Camera ready - click capture');
       
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        // Wait for metadata to load before playing
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current?.play().catch(console.error);
-        };
+        // Force play immediately
+        await videoRef.current.play();
+        setWebcamStream(stream);
+        setRecognitionStatus('Camera ready - click capture');
       }
     } catch (error) {
+      console.error('Camera error:', error);
       setRecognitionStatus('Camera access denied');
       toast({
         title: "Camera Error",
@@ -413,8 +412,7 @@ const Healix = () => {
                         autoPlay
                         playsInline
                         muted
-                        controls={false}
-                        className="w-full h-48 object-cover bg-muted"
+                        className="w-full h-48 object-cover bg-black"
                       />
                       {capturedImage && (
                         <div className="absolute inset-0 bg-black/80 flex items-center justify-center">
