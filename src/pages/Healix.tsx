@@ -134,15 +134,21 @@ const Healix = () => {
 
   // Start webcam
   const startWebcam = async () => {
+    console.log('[camera] startWebcam clicked');
+
+    // Clear any previous overlay image that could cover the video
+    setCapturedImage(null);
+
     // If already running, ensure playback
     if (webcamStream) {
       const video = videoRef.current;
+      console.log('[camera] stream already present, ensuring playback');
       if (video && video.srcObject) {
         try {
           await video.play();
           setRecognitionStatus('Camera preview active');
-        } catch {
-          // ignore
+        } catch (err) {
+          console.warn('[camera] play() failed on existing stream', err);
         }
       }
       return;
@@ -159,7 +165,9 @@ const Healix = () => {
     }
 
     const tryStart = async (constraints: MediaStreamConstraints) => {
-      return await navigator.mediaDevices.getUserMedia(constraints);
+      console.log('[camera] requesting getUserMedia with constraints', constraints);
+      const s = await navigator.mediaDevices.getUserMedia(constraints);
+      return s;
     };
 
     try {
@@ -172,10 +180,16 @@ const Healix = () => {
             facingMode: { ideal: 'user' },
           },
         });
-      } catch {
+      } catch (e1) {
+        console.warn('[camera] ideal user-facing failed, falling back to any camera', e1);
         // Fallback to any available camera
         stream = await tryStart({ video: true });
       }
+
+      console.log('[camera] stream obtained', {
+        videoTracks: stream.getVideoTracks().length,
+        audioTracks: stream.getAudioTracks().length,
+      });
 
       // Expose stream in UI immediately so video element renders
       setWebcamStream(stream);
@@ -183,7 +197,9 @@ const Healix = () => {
 
       if (videoRef.current) {
         const video = videoRef.current;
-        // Attach stream
+        // Reset then attach stream
+        video.srcObject = null;
+        video.load();
         video.srcObject = stream as MediaStream;
 
         // iOS Safari & autoplay quirks
@@ -193,41 +209,56 @@ const Healix = () => {
         video.autoplay = true;
         video.controls = false;
 
-        const markActive = () => setRecognitionStatus('Camera preview active');
+        const markActiveIfHasFrames = () => {
+          const w = (video as HTMLVideoElement).videoWidth;
+          const h = (video as HTMLVideoElement).videoHeight;
+          console.log('[camera] video dimensions', { w, h, readyState: video.readyState });
+          if (w > 0 && h > 0) setRecognitionStatus('Camera preview active');
+        };
 
         const playVideo = async () => {
           try {
             await video.play();
-            markActive();
-          } catch {
-            // will retry on events below
+            markActiveIfHasFrames();
+          } catch (err) {
+            console.warn('[camera] play() error, will retry', err);
           }
         };
 
         // Try immediately
         void playVideo();
-        
-        // Retry when metadata or canplay fires
-        video.onloadedmetadata = () => { void playVideo(); };
-        video.oncanplay = () => { void playVideo(); };
-        video.onplay = markActive;
 
-        // Fallback retry on next frame
-        requestAnimationFrame(() => { void playVideo(); });
+        // Retry when metadata or canplay fires
+        video.onloadedmetadata = () => { console.log('[camera] onloadedmetadata'); void playVideo(); };
+        video.oncanplay = () => { console.log('[camera] oncanplay'); void playVideo(); };
+        video.onplay = () => { console.log('[camera] onplay'); markActiveIfHasFrames(); };
+        video.onerror = (e) => { console.error('[camera] video element error', e); };
+
+        // Fallback timed retries
+        let attempts = 0;
+        const maxAttempts = 6;
+        const interval = setInterval(() => {
+          attempts += 1;
+          if (!document.hidden) void playVideo();
+          if (attempts >= maxAttempts) {
+            clearInterval(interval);
+            markActiveIfHasFrames();
+            const track = stream.getVideoTracks()[0];
+            console.log('[camera] final track state', track?.readyState, track?.label);
+            if (!track || track.readyState !== 'live') {
+              setRecognitionStatus('Camera not delivering frames');
+            }
+          }
+        }, 400);
 
         // Handle camera being stopped by the user/OS
         stream.getVideoTracks().forEach((t) => {
           t.onended = () => {
+            console.warn('[camera] video track ended');
             setRecognitionStatus('Camera stopped');
             setWebcamStream(null);
           };
         });
-
-        // Sanity check stream state
-        const track = stream.getVideoTracks()[0];
-        if (!track || track.readyState !== 'live') {
-          setRecognitionStatus('Camera not delivering frames');
-        }
       }
     } catch (error) {
       console.error('Camera error:', error);
