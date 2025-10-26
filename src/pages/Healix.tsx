@@ -134,6 +134,20 @@ const Healix = () => {
 
   // Start webcam
   const startWebcam = async () => {
+    // If already running, ensure playback
+    if (webcamStream) {
+      const video = videoRef.current;
+      if (video && video.srcObject) {
+        try {
+          await video.play();
+          setRecognitionStatus('Camera preview active');
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
     if (secretCode !== '0000') {
       setRecognitionStatus('Invalid secret code');
       toast({
@@ -144,15 +158,25 @@ const Healix = () => {
       return;
     }
 
+    const tryStart = async (constraints: MediaStreamConstraints) => {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    };
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { 
-          width: { ideal: 640 }, 
-          height: { ideal: 480 },
-          facingMode: 'user'
-        } 
-      });
-      
+      let stream: MediaStream;
+      try {
+        stream = await tryStart({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            facingMode: { ideal: 'user' },
+          },
+        });
+      } catch {
+        // Fallback to any available camera
+        stream = await tryStart({ video: true });
+      }
+
       // Expose stream in UI immediately so video element renders
       setWebcamStream(stream);
       setRecognitionStatus('Camera ready - click capture');
@@ -162,30 +186,48 @@ const Healix = () => {
         // Attach stream
         video.srcObject = stream as MediaStream;
 
-        const tryPlay = async () => {
+        // iOS Safari & autoplay quirks
+        video.setAttribute('playsinline', 'true');
+        video.setAttribute('muted', 'true');
+        video.muted = true;
+        video.autoplay = true;
+        video.controls = false;
+
+        const markActive = () => setRecognitionStatus('Camera preview active');
+
+        const playVideo = async () => {
           try {
             await video.play();
-          } catch (err) {
-            // Retry when metadata is ready
-            video.onloadedmetadata = () => {
-              video.play().catch(() => {});
-            };
-            // Fallback retry on next frame
-            requestAnimationFrame(() => {
-              video.play().catch(() => {});
-            });
+            markActive();
+          } catch {
+            // will retry on events below
           }
         };
 
-        void tryPlay();
+        // Try immediately
+        void playVideo();
+        
+        // Retry when metadata or canplay fires
+        video.onloadedmetadata = () => { void playVideo(); };
+        video.oncanplay = () => { void playVideo(); };
+        video.onplay = markActive;
+
+        // Fallback retry on next frame
+        requestAnimationFrame(() => { void playVideo(); });
 
         // Handle camera being stopped by the user/OS
-        stream.getTracks().forEach((t) => {
+        stream.getVideoTracks().forEach((t) => {
           t.onended = () => {
             setRecognitionStatus('Camera stopped');
             setWebcamStream(null);
           };
         });
+
+        // Sanity check stream state
+        const track = stream.getVideoTracks()[0];
+        if (!track || track.readyState !== 'live') {
+          setRecognitionStatus('Camera not delivering frames');
+        }
       }
     } catch (error) {
       console.error('Camera error:', error);
