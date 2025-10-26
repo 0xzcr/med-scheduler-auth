@@ -153,12 +153,39 @@ const Healix = () => {
         } 
       });
       
+      // Expose stream in UI immediately so video element renders
+      setWebcamStream(stream);
+      setRecognitionStatus('Camera ready - click capture');
+
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        // Force play immediately
-        await videoRef.current.play();
-        setWebcamStream(stream);
-        setRecognitionStatus('Camera ready - click capture');
+        const video = videoRef.current;
+        // Attach stream
+        video.srcObject = stream as MediaStream;
+
+        const tryPlay = async () => {
+          try {
+            await video.play();
+          } catch (err) {
+            // Retry when metadata is ready
+            video.onloadedmetadata = () => {
+              video.play().catch(() => {});
+            };
+            // Fallback retry on next frame
+            requestAnimationFrame(() => {
+              video.play().catch(() => {});
+            });
+          }
+        };
+
+        void tryPlay();
+
+        // Handle camera being stopped by the user/OS
+        stream.getTracks().forEach((t) => {
+          t.onended = () => {
+            setRecognitionStatus('Camera stopped');
+            setWebcamStream(null);
+          };
+        });
       }
     } catch (error) {
       console.error('Camera error:', error);
