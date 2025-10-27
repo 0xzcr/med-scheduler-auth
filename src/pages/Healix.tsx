@@ -18,7 +18,7 @@ interface FacialRecognitionResponse {
   message: string;
 }
 
-const Healix = () => {
+const Healix: React.FC = () => {
   // Medicine scheduling state
   const [selectedChamber, setSelectedChamber] = useState<number>(0);
   const [dosesPerDay, setDosesPerDay] = useState<number>(1);
@@ -42,13 +42,62 @@ const Healix = () => {
     fetchCurrentSchedule();
   }, []);
 
-  // Handle webcam cleanup
+  // Attach stream to video element after render
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!webcamStream || !video) return;
+
+    video.srcObject = webcamStream;
+    video.muted = true;
+    video.playsInline = true;
+    video.autoplay = true;
+    video.controls = false;
+
+    const tryPlay = async () => {
+      try {
+        await video.play();
+      } catch (err) {
+        // play may fail due to autoplay policy; user interaction usually resolves it
+        console.warn('[camera effect] play() failed', err);
+      }
+    };
+
+    const onCanPlay = () => {
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      console.log('[camera effect] canplay dims', { w, h, readyState: video.readyState });
+      if (w > 0 && h > 0) setRecognitionStatus('Camera preview active');
+    };
+
+    video.addEventListener('canplay', onCanPlay);
+    void tryPlay();
+
+    // monitor track end
+    const trackHandlers: Array<() => void> = [];
+    webcamStream.getVideoTracks().forEach((t) => {
+      const onEnd = () => {
+        console.warn('[camera effect] video track ended');
+        setRecognitionStatus('Camera stopped');
+        setWebcamStream(null);
+      };
+      t.addEventListener('ended', onEnd);
+      trackHandlers.push(() => t.removeEventListener('ended', onEnd));
+    });
+
+    return () => {
+      video.removeEventListener('canplay', onCanPlay);
+      trackHandlers.forEach(h => h());
+    };
+  }, [webcamStream]);
+
+  // Handle webcam cleanup when component unmounts or stream changes
   useEffect(() => {
     return () => {
       if (webcamStream) {
         webcamStream.getTracks().forEach(track => track.stop());
       }
     };
+    // Note: explicit dependency on webcamStream is intentional to stop tracks if stream reference changes
   }, [webcamStream]);
 
   // Fetch current dispense schedule
@@ -58,7 +107,6 @@ const Healix = () => {
       if (response.ok) {
         const schedule = await response.json();
         setCurrentSchedule(schedule);
-        // Update form with current schedule
         if (schedule.chamber !== undefined) {
           setSelectedChamber(schedule.chamber);
         }
@@ -69,7 +117,6 @@ const Healix = () => {
       }
     } catch (error) {
       console.log('Backend not available - using default values');
-      // Don't show error toast for offline development
     }
   };
 
@@ -77,10 +124,7 @@ const Healix = () => {
   const handleDosesPerDayChange = (newDoses: number) => {
     setDosesPerDay(newDoses);
     const newTimes = Array.from({ length: newDoses }, (_, i) => {
-      if (i < doseTimes.length) {
-        return doseTimes[i];
-      }
-      // Generate default times spaced throughout the day
+      if (i < doseTimes.length) return doseTimes[i];
       const hour = Math.floor((24 / newDoses) * i) + 8;
       return `${hour.toString().padStart(2, '0')}:00:00`;
     });
@@ -98,19 +142,12 @@ const Healix = () => {
   const submitSchedule = async () => {
     setIsSubmitting(true);
     try {
-      const payload = {
-        chamber: selectedChamber,
-        times: doseTimes
-      };
-
+      const payload = { chamber: selectedChamber, times: doseTimes };
       const response = await fetch('http://localhost:5000/api/dispense/set', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-
       if (response.ok) {
         toast({
           title: "Schedule Updated",
@@ -132,25 +169,14 @@ const Healix = () => {
     }
   };
 
-  // Start webcam
+  // Start webcam - only obtain stream and set state
   const startWebcam = async () => {
     console.log('[camera] startWebcam clicked');
 
-    // Clear any previous overlay image that could cover the video
     setCapturedImage(null);
 
-    // If already running, ensure playback
     if (webcamStream) {
-      const video = videoRef.current;
-      console.log('[camera] stream already present, ensuring playback');
-      if (video && video.srcObject) {
-        try {
-          await video.play();
-          setRecognitionStatus('Camera preview active');
-        } catch (err) {
-          console.warn('[camera] play() failed on existing stream', err);
-        }
-      }
+      setRecognitionStatus('Camera already active');
       return;
     }
 
@@ -165,9 +191,8 @@ const Healix = () => {
     }
 
     const tryStart = async (constraints: MediaStreamConstraints) => {
-      console.log('[camera] requesting getUserMedia with constraints', constraints);
-      const s = await navigator.mediaDevices.getUserMedia(constraints);
-      return s;
+      console.log('[camera] getUserMedia constraints', constraints);
+      return await navigator.mediaDevices.getUserMedia(constraints);
     };
 
     try {
@@ -181,8 +206,7 @@ const Healix = () => {
           },
         });
       } catch (e1) {
-        console.warn('[camera] ideal user-facing failed, falling back to any camera', e1);
-        // Fallback to any available camera
+        console.warn('[camera] ideal constraints failed, falling back', e1);
         stream = await tryStart({ video: true });
       }
 
@@ -191,77 +215,11 @@ const Healix = () => {
         audioTracks: stream.getAudioTracks().length,
       });
 
-      // Expose stream in UI immediately so video element renders
+      // Only set state here. Attachment to video happens in effect above.
       setWebcamStream(stream);
       setRecognitionStatus('Camera ready - click capture');
-
-      if (videoRef.current) {
-        const video = videoRef.current;
-        // Reset then attach stream
-        video.srcObject = null;
-        video.load();
-        video.srcObject = stream as MediaStream;
-
-        // iOS Safari & autoplay quirks
-        video.setAttribute('playsinline', 'true');
-        video.setAttribute('muted', 'true');
-        video.muted = true;
-        video.autoplay = true;
-        video.controls = false;
-
-        const markActiveIfHasFrames = () => {
-          const w = (video as HTMLVideoElement).videoWidth;
-          const h = (video as HTMLVideoElement).videoHeight;
-          console.log('[camera] video dimensions', { w, h, readyState: video.readyState });
-          if (w > 0 && h > 0) setRecognitionStatus('Camera preview active');
-        };
-
-        const playVideo = async () => {
-          try {
-            await video.play();
-            markActiveIfHasFrames();
-          } catch (err) {
-            console.warn('[camera] play() error, will retry', err);
-          }
-        };
-
-        // Try immediately
-        void playVideo();
-
-        // Retry when metadata or canplay fires
-        video.onloadedmetadata = () => { console.log('[camera] onloadedmetadata'); void playVideo(); };
-        video.oncanplay = () => { console.log('[camera] oncanplay'); void playVideo(); };
-        video.onplay = () => { console.log('[camera] onplay'); markActiveIfHasFrames(); };
-        video.onerror = (e) => { console.error('[camera] video element error', e); };
-
-        // Fallback timed retries
-        let attempts = 0;
-        const maxAttempts = 6;
-        const interval = setInterval(() => {
-          attempts += 1;
-          if (!document.hidden) void playVideo();
-          if (attempts >= maxAttempts) {
-            clearInterval(interval);
-            markActiveIfHasFrames();
-            const track = stream.getVideoTracks()[0];
-            console.log('[camera] final track state', track?.readyState, track?.label);
-            if (!track || track.readyState !== 'live') {
-              setRecognitionStatus('Camera not delivering frames');
-            }
-          }
-        }, 400);
-
-        // Handle camera being stopped by the user/OS
-        stream.getVideoTracks().forEach((t) => {
-          t.onended = () => {
-            console.warn('[camera] video track ended');
-            setRecognitionStatus('Camera stopped');
-            setWebcamStream(null);
-          };
-        });
-      }
     } catch (error) {
-      console.error('Camera error:', error);
+      console.error('[camera] Camera error', error);
       setRecognitionStatus('Camera access denied');
       toast({
         title: "Camera Error",
@@ -278,18 +236,16 @@ const Healix = () => {
     const canvas = canvasRef.current;
     const video = videoRef.current;
     const context = canvas.getContext('2d');
-
     if (!context) return;
 
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    context.drawImage(video, 0, 0);
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     const imageData = canvas.toDataURL('image/jpeg', 0.8);
     setCapturedImage(imageData);
     setRecognitionStatus('Image captured - processing...');
-    
-    // Process facial recognition
+
     processFacialRecognition(imageData);
   };
 
@@ -301,13 +257,8 @@ const Healix = () => {
     try {
       const response = await fetch('http://localhost:5000/api/facial-recognition', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          image: imageData,
-          secretCode: secretCode
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: imageData, secretCode }),
       });
 
       const result: FacialRecognitionResponse = await response.json();
@@ -390,7 +341,6 @@ const Healix = () => {
               </div>
             </CardHeader>
             <CardContent className="space-y-6">
-              {/* Current Schedule Display */}
               {currentSchedule && (
                 <div className="p-4 bg-medical-light rounded-lg border border-border/50">
                   <h4 className="font-medium text-sm text-foreground mb-2">Current Schedule</h4>
@@ -401,7 +351,6 @@ const Healix = () => {
                 </div>
               )}
 
-              {/* Chamber Selection */}
               <div className="space-y-2">
                 <Label htmlFor="chamber">Medicine Chamber</Label>
                 <Select value={selectedChamber.toString()} onValueChange={(value) => setSelectedChamber(parseInt(value))}>
@@ -417,7 +366,6 @@ const Healix = () => {
                 </Select>
               </div>
 
-              {/* Doses Per Day */}
               <div className="space-y-2">
                 <Label htmlFor="doses">Doses per Day</Label>
                 <Input
@@ -431,7 +379,6 @@ const Healix = () => {
                 />
               </div>
 
-              {/* Time Pickers */}
               <div className="space-y-3">
                 <Label>Dose Times</Label>
                 {doseTimes.map((time, index) => (
@@ -450,7 +397,6 @@ const Healix = () => {
                 ))}
               </div>
 
-              {/* Submit Button */}
               <Button 
                 onClick={submitSchedule} 
                 disabled={isSubmitting || selectedChamber !== 0}
@@ -477,13 +423,11 @@ const Healix = () => {
               </div>
             </CardHeader>
             <CardContent className="space-y-6">
-              {/* Status Display */}
               <div className="flex items-center gap-3 p-3 bg-muted/50 rounded-lg">
                 {getStatusIcon()}
                 <span className="text-sm font-medium">{recognitionStatus}</span>
               </div>
 
-              {/* Secret Code Input */}
               <div className="space-y-2">
                 <Label htmlFor="secret">Security Code</Label>
                 <Input
@@ -496,7 +440,6 @@ const Healix = () => {
                 />
               </div>
 
-              {/* Webcam Controls */}
               <div className="space-y-4">
                 {!webcamStream ? (
                   <Button onClick={startWebcam} variant="outline" className="w-full">
@@ -505,7 +448,6 @@ const Healix = () => {
                   </Button>
                 ) : (
                   <div className="space-y-3">
-                    {/* Video Feed */}
                     <div className="relative bg-muted rounded-lg overflow-hidden">
                       <video
                         ref={videoRef}
@@ -525,7 +467,6 @@ const Healix = () => {
                       )}
                     </div>
 
-                    {/* Camera Controls */}
                     <div className="flex gap-2">
                       <Button 
                         onClick={captureImage} 
@@ -542,7 +483,6 @@ const Healix = () => {
                 )}
               </div>
 
-              {/* Hidden canvas for image processing */}
               <canvas ref={canvasRef} className="hidden" />
             </CardContent>
           </Card>
