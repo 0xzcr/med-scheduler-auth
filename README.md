@@ -13,3 +13,20 @@ To build an end-to-end system that blends IoT hardware, backend infrastructure, 
 
 ## Why This Matters
 Medication mistakes and missed doses are common, especially for elderly or dependent patients. This system attempts to solve that using automation, identity verification, and scheduled control — demonstrating how software + AI can improve healthcare reliability in everyday settings.
+
+## Run it
+
+| Part | Folder | Start |
+|---|---|---|
+| Schedules + dispense API (FastAPI, :8000) | `backend/` | `cd backend && ../.venv/bin/uvicorn app.main:app --port 8000` |
+| Face verification (MobileFaceNet ONNX + MediaPipe, :8001) | `facial-recognition/` | `.venv/bin/python facial-recognition/app.py` |
+| Dashboard (Vite + React + shadcn/ui) | `frontend/` | `cd frontend && npm install && npm run dev` |
+| Dispenser firmware (servo + buzzer) | `arduino/dispenser/` | flash `dispenser.ino`; `backend/app/serial_bridge.py` relays serial commands |
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt -r facial-recognition/requirements.txt
+.venv/bin/python facial-recognition/test_onnx.py   # loads the model: 112x112 face -> 128-d embedding
+```
+
+Faces are matched by cosine similarity against stored embeddings (threshold 0.4). Registered embeddings live in `facial-recognition/db.sqlite`, which is created on first run and kept out of git because it holds biometric data.
