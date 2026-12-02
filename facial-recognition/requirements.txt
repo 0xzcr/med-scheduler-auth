@@ -1,0 +1,7 @@
+numpy
+opencv-python-headless
+mediapipe
+onnxruntime
+fastapi
+uvicorn[standard]
+python-multipart

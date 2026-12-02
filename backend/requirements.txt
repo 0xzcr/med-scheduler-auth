@@ -3,4 +3,4 @@ uvicorn[standard]
 python-multipart
 aiofiles
 requests
-serial
+pyserial

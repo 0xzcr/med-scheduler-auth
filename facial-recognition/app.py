@@ -6,8 +6,9 @@ from fastapi.responses import JSONResponse
 import numpy as np, cv2, mediapipe as mp, onnxruntime as ort
 
 # ----------------------------- config -----------------------------
-DB_PATH = "/Users/umangsharma/Desktop/med-auth/facial-recognition/db.sqlite"
-MODEL_PATH = "/Users/umangsharma/Desktop/med-auth/facial-recognition/models/MobileFaceNet.onnx"
+HERE = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.getenv("FACE_DB_PATH", os.path.join(HERE, "db.sqlite"))
+MODEL_PATH = os.path.join(HERE, "models", "MobileFaceNet.onnx")
 THRESHOLD = 0.4
 
 app = FastAPI(title="Local Facial Recognition Service")
@@ -170,4 +171,4 @@ def clear_all():
 # ----------------------------- main -----------------------------
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app:app", host="0.0.0.0", port=8000)
+    uvicorn.run("app:app", host="0.0.0.0", port=int(os.getenv("FACE_PORT", "8001")))  # 8000 is the backend
